@@ -111,6 +111,23 @@ Model<String>(
 $review
 ```
 
+## Encoder tasks and fallbacks
+
+### [`ProofreadPipeline`](../Examples/ProofreadPipeline.swift)
+A tagger instead of a prompt: `Detect(using: GrammarChecker())` returns one span per edit, and a
+two-binding `Run` applies them with `correcting(_:)`. Branching on `status` keeps "no spellchecker"
+apart from "nothing to fix" and falls back to a model only for the former.
+
+```swift
+$fixes.set { Detect(using: GrammarChecker()) { $draft.get() } }
+if fixes.isEvaluated {
+    Run($fixes, $draft) { fixes, draft in fixes.correcting(draft) }.assign(to: $corrected)
+} else {
+    Model<String>("Fix grammar and spelling only.").input { $draft }.assign(to: $corrected)
+}
+$corrected
+```
+
 ## Routing and composition
 
 ### [`CustomerSupportPipeline`](../Examples/CustomerSupportPipeline.swift)

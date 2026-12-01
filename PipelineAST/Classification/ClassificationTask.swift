@@ -13,8 +13,10 @@ import Foundation
 /// Two result shapes, each in a fixed-label and a zero-shot form. **Sequence** classification scores
 /// the whole text and yields ``LabelScores``; **token** classification labels ranges of it and yields
 /// ``LabeledSpans``. Fixed-label forms use the checkpoint's own trained label set and take only the
-/// text; zero-shot forms score against labels the caller writes in plain language. The runtime selects
-/// a resource by ``kind``, so a token request never lands on a sequence model.
+/// text; zero-shot forms score against labels the caller writes in plain language. **Correction** is
+/// token classification whose tags are edits: it yields ``LabeledSpans`` whose spans carry a
+/// ``LabeledSpan/replacement``. The runtime selects a resource by ``kind``, so a token request never
+/// lands on a sequence model.
 ///
 /// Label wording is load-bearing in the zero-shot forms: the model scores the label text, so phrasing
 /// moves accuracy the way a system prompt does for a generative classifier.
@@ -31,6 +33,10 @@ public enum ClassificationTask: Codable, Equatable, Hashable, Sendable {
     /// against every label independently, so one span may come back once per label it matches.
     /// `threshold` in `0...1` is the minimum span score kept.
     case zeroShotToken(labels: [String], threshold: Float)
+    /// Grammar and spelling correction: a GECToR tagger labels every token with keep, delete, replace or
+    /// append, and the result is one span per edit of the text, labeled ``LabeledSpan/grammarLabel``,
+    /// with the corrected wording in ``LabeledSpan/replacement``. Takes only the text, like ``token``.
+    case correction
 
     /// The task's kind without its payload — what selects a resource.
     public enum Kind: String, Codable, Hashable, Sendable, CaseIterable {
@@ -38,6 +44,7 @@ public enum ClassificationTask: Codable, Equatable, Hashable, Sendable {
         case zeroShotSequence
         case token
         case zeroShotToken
+        case correction
     }
 
     public var kind: Kind {
@@ -46,6 +53,7 @@ public enum ClassificationTask: Codable, Equatable, Hashable, Sendable {
         case .zeroShotSequence: .zeroShotSequence
         case .token: .token
         case .zeroShotToken: .zeroShotToken
+        case .correction: .correction
         }
     }
 }
@@ -55,7 +63,7 @@ extension ClassificationTask.Kind {
     public var yieldsSpans: Bool {
         switch self {
         case .sequence, .zeroShotSequence: false
-        case .token, .zeroShotToken: true
+        case .token, .zeroShotToken, .correction: true
         }
     }
 }
@@ -75,7 +83,7 @@ extension ClassificationTask {
     /// Throws when the payload cannot be scored. The DSL preconditions the same rules at authoring time.
     public func validate() throws {
         switch self {
-        case .sequence, .token:
+        case .sequence, .token, .correction:
             break
         case .zeroShotSequence(let labels):
             try Self.validateLabels(labels)
@@ -103,10 +111,11 @@ extension ClassificationTask {
 // MARK: - Codable
 
 extension ClassificationTask {
-    private enum CodingKeys: String, CodingKey { case sequence, zeroShotSequence, token, zeroShotToken }
+    private enum CodingKeys: String, CodingKey { case sequence, zeroShotSequence, token, zeroShotToken, correction }
     private enum PayloadKeys: String, CodingKey { case labels, threshold }
 
-    /// Decodes the synthesized shape (`{"zeroShotToken":{"labels":[…],"threshold":0.5}}`, `{"token":{}}`)
+    /// Decodes the synthesized shape (`{"zeroShotToken":{"labels":[…],"threshold":0.5}}`, `{"token":{}}`,
+    /// `{"correction":{}}`)
     /// and validates the payload, so an unrunnable task is refused where it enters.
     public init(from decoder: Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
@@ -121,6 +130,9 @@ extension ClassificationTask {
         case .token:
             _ = try container.nestedContainer(keyedBy: PayloadKeys.self, forKey: .token)
             self = .token
+        case .correction:
+            _ = try container.nestedContainer(keyedBy: PayloadKeys.self, forKey: .correction)
+            self = .correction
         case .zeroShotSequence:
             let payload = try container.nestedContainer(keyedBy: PayloadKeys.self, forKey: .zeroShotSequence)
             self = .zeroShotSequence(labels: try payload.decode([String].self, forKey: .labels))
@@ -141,7 +153,7 @@ extension ClassificationTask {
 
 extension ClassificationTask: CustomStringConvertible {
     /// Payload-free rendering for printers and step labels: `sequence`, `zeroShotSequence(labels: 2)`,
-    /// `token`, `zeroShotToken(labels: 3, threshold: 0.5)`.
+    /// `token`, `zeroShotToken(labels: 3, threshold: 0.5)`, `correction`.
     public var description: String {
         switch self {
         case .sequence:
@@ -152,6 +164,8 @@ extension ClassificationTask: CustomStringConvertible {
             "token"
         case .zeroShotToken(let labels, let threshold):
             "zeroShotToken(labels: \(labels.count), threshold: \(threshold))"
+        case .correction:
+            "correction"
         }
     }
 }

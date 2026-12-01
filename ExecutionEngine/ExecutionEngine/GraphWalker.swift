@@ -918,7 +918,7 @@ extension GraphWalker {
         switch task.kind {
         case .sequence, .zeroShotSequence:
             try JSONEncoder().encode(LabelScores.unavailable)
-        case .token, .zeroShotToken:
+        case .token, .zeroShotToken, .correction:
             try JSONEncoder().encode(LabeledSpans.unavailable)
         }
     }

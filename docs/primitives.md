@@ -239,6 +239,7 @@ $lint.set { Detect(using: PolicyLinter(rules: ["Flag passwords.", "Flag file sys
 | `ZeroShotSequenceClassifier(labels:)` | `.zeroShotSequence` | `LabelScores` aligned with `labels`, summing to 1; `topIndex` is the argmax |
 | `TokenClassifier()` | `.token` | `LabeledSpans` with the checkpoint's own labels (`identity.person_name`, `contact.email`, …) |
 | `ZeroShotTokenClassifier(labels:threshold:)` | `.zeroShotToken` | `LabeledSpans` per matched label scoring above `threshold`; `label` is the label text |
+| `GrammarChecker()` | `.correction` | `LabeledSpans`, one span per edit, `label: "grammar"`, with the corrected wording in `replacement` |
 
 `PromptRouter(lanes:)`, `PIIDetector()` and `PolicyLinter(rules:)` are the generic classifiers spelled
 for their use. Three things hold for every one of them:
@@ -252,6 +253,28 @@ for their use. Three things hold for every one of them:
 - **`spec` is optional and usually absent.** The kind already names the model family; `nil` accepts
   any resource of that kind, so pipelines never carry model ids. A host with two models of one kind pins
   one with `spec: ModelSpecDescriptor`.
+
+**Correction** is the one task whose spans say what to write instead. `Detect(text, using: GrammarChecker())`
+runs a GECToR tagger: every token is tagged keep, delete, replace or append, a few rounds until nothing
+changes, and the edits come back as spans of the original text, each with `replacement`. There is no
+prompt; the text is the only input, and `CorrectionOptions` are the runtime's, not the pipeline's.
+`LabeledSpans.correcting(_:)` applies the edits, skipping any whose `text` no longer matches the source,
+and leaves the text alone when the result is `unavailable`:
+
+```swift
+$fixes.set { Detect(using: GrammarChecker()) { $draft.get() } }
+Run($fixes, $draft) { fixes, draft in fixes.correcting(draft) }.assign(to: $fixed)
+```
+
+`score` is `1` on every edit: the tagger reports no per-edit confidence.
+
+`Correct` is the same thing as one building block, for when the corrected text is all you need. It
+keeps no `@State`, so it can sit anywhere in a `body`, and it returns the text unchanged when no
+spellchecker serves the task. It takes a slot or a constant, since it reads the text twice:
+
+```swift
+Correct($draft).assign(to: $fixed)
+```
 
 ## Routing
 

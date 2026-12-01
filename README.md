@@ -350,7 +350,8 @@ struct CodingAgentPipeline: Pipeline {
   `Summarize`, `Run` (client tasks), `@State`, and native control flow, with examples.
 - [Classification](docs/primitives.md#classification) — `Classify(text, using:)` for label scores and
   `Detect(text, using:)` for spans over the four generic classifiers, with `PromptRouter`, `PIIDetector`
-  and `PolicyLinter` spelled for their use; `status: .unavailable` when no encoder serves a task.
+  and `PolicyLinter` spelled for their use, and `GrammarChecker` for corrections (spans with a
+  `replacement`, applied by `LabeledSpans.correcting(_:)`, or `Correct($draft)` for the corrected text in one step); `status: .unavailable` when no encoder serves a task.
 - [Routing](docs/primitives.md#routing) — `PromptRouter` (a `ZeroShotSequenceClassifier` spelled for routing),
   `RelevanceRanker` (embedding-ordered tools) and `DAGPlanner`, and the `threshold` removal. `Router`
   is gone — use `PromptRouter`, which makes the same choice zero-shot over lanes you write yourself.

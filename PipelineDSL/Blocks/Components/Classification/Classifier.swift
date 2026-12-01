@@ -14,7 +14,8 @@ import PipelineAST
 /// Four generic classifiers cover the task matrix — ``SequenceClassifier`` and
 /// ``ZeroShotSequenceClassifier`` for label scores, ``TokenClassifier`` and ``ZeroShotTokenClassifier``
 /// for spans — and named ones such as ``PromptRouter``, ``PIIDetector`` and ``PolicyLinter`` are the
-/// same tasks spelled for their use. The task kind names the model family; `spec` is needed only when
+/// same tasks spelled for their use. ``GrammarChecker`` is the one correction task: spans whose
+/// ``LabeledSpan/replacement`` says what to write instead. The task kind names the model family; `spec` is needed only when
 /// a host registers several models of one kind. An empty `spec` pins nothing, like `nil`; a revision or
 /// extra files alone are constraints a resource must satisfy.
 public protocol Classifier: Sendable {
