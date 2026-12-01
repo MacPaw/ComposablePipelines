@@ -84,6 +84,19 @@ final class ClassifyOperationTests: XCTestCase {
         var body: some Pipeline { Detect(using: PolicyLinter(rules: rules, threshold: 0.6)) { Just(value: text) } }
     }
 
+    /// `Correct` from a slot, as a building block inside a larger body.
+    private struct CorrectPipeline: Pipeline {
+        typealias Output = String
+        let text: String
+        @State var draft = ""
+        @State var fixed = ""
+        var body: some Pipeline {
+            $draft.set(text)
+            Correct($draft).assign(to: $fixed)
+            $fixed
+        }
+    }
+
     // MARK: - Sequence
 
     func testTheDecisionReachesThePipeline() async throws {
@@ -143,6 +156,34 @@ final class ClassifyOperationTests: XCTestCase {
         XCTAssertEqual(call?.task, .zeroShotToken(labels: rules, threshold: 0.6))
         XCTAssertEqual(result.spans(labeled: rules[0]).map(\.text), ["AcmeAI"])
         XCTAssertTrue(result.spans(labeled: rules[1]).isEmpty)
+    }
+
+    // MARK: - Correction
+
+    func testCorrectAppliesTheEditsToTheTextItChecked() async throws {
+        let (fixed, call) = try await run(CorrectPipeline(text: "She go to school")) { task in
+            guard task == .correction else { throw ExecutorError.noBackend }
+            return try JSONEncoder().encode(LabeledSpans(spans: [
+                LabeledSpan(label: LabeledSpan.grammarLabel, score: 1, utf16Range: 4..<6, text: "go", replacement: "goes"),
+            ]))
+        }
+        XCTAssertEqual(call?.task, .correction)
+        XCTAssertEqual(call?.text, "She go to school", "the tagger gets the slot's text and nothing else")
+        XCTAssertEqual(fixed, "She goes to school")
+    }
+
+    func testCorrectWithoutABackendReturnsTheTextUnchanged() async throws {
+        let (fixed, _) = try await run(CorrectPipeline(text: "She go to school"), answer: nil)
+        XCTAssertEqual(fixed, "She go to school", "unavailable never blanks or rewrites the text")
+    }
+
+    func testCorrectLowersToOneClientActionOverTheEditsAndTheText() {
+        guard case let .leaf(.clientAction(_, input)) = Correct("She go").pipelineGraph,
+              case let .leaf(.combine(parts)) = input, parts.count == 2,
+              case let .leaf(.classify(checked, task, _)) = parts[0]
+        else { return XCTFail("Correct is a Run over combine([classify, text])") }
+        XCTAssertEqual(task, .correction)
+        XCTAssertEqual(checked, parts[1], "the edits are computed from the same text they apply to")
     }
 
     // MARK: - Seam

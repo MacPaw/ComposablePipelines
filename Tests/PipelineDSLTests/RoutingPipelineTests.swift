@@ -37,6 +37,7 @@ final class RoutingPipelineTests: XCTestCase {
             (ZeroShotSequenceClassifier(labels: ["a", "b"], spec: pin), .zeroShotSequence(labels: ["a", "b"])),
             (TokenClassifier(spec: pin), .token),
             (ZeroShotTokenClassifier(labels: ["r"], threshold: 0.7, spec: pin), .zeroShotToken(labels: ["r"], threshold: 0.7)),
+            (GrammarChecker(spec: pin), .correction),
         ]
         for (classifier, task) in cases {
             XCTAssertEqual(classifier.task, task)
@@ -52,6 +53,15 @@ final class RoutingPipelineTests: XCTestCase {
         let rules = ["Flag competitor mentions."]
         XCTAssertEqual(PolicyLinter(rules: rules, threshold: 0.6).task, ZeroShotTokenClassifier(labels: rules, threshold: 0.6).task)
         XCTAssertEqual(PolicyLinter(rules: rules).task, .zeroShotToken(labels: rules, threshold: 0.5), "the model card's default threshold")
+    }
+
+    func testGrammarCheckerIsTheCorrectionTaskAndDetectAcceptsIt() {
+        XCTAssertEqual(GrammarChecker().task, .correction)
+        guard case let .leaf(.classify(_, task, spec)) = Detect("She go", using: GrammarChecker()).pipelineGraph else {
+            return XCTFail("Detect lowers to the classify leaf")
+        }
+        XCTAssertEqual(task, .correction)
+        XCTAssertNil(spec)
     }
 
     func testBothVerbsLowerToTheSameLeaf() {

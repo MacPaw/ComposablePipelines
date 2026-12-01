@@ -56,6 +56,12 @@ final class ClassificationResultTests: XCTestCase {
         XCTAssertEqual(
             String(decoding: try encoder.encode(ClassificationTask.zeroShotToken(labels: ["r"], threshold: 0.5)), as: UTF8.self),
             #"{"zeroShotToken":{"labels":["r"],"threshold":0.5}}"#)
+        XCTAssertEqual(String(decoding: try encoder.encode(ClassificationTask.correction), as: UTF8.self), #"{"correction":{}}"#)
+        let edit = LabeledSpan(label: LabeledSpan.grammarLabel, score: 1, utf16Range: 3..<8, text: "don't", replacement: "doesn't")
+        XCTAssertEqual(
+            String(decoding: try encoder.encode(edit), as: UTF8.self),
+            #"{"label":"grammar","replacement":"doesn't","score":1,"text":"don't","utf16Range":[3,8]}"#,
+            "a correction span carries its replacement; every other span omits the key, as pinned above")
     }
 
     func testSpansLabeledComeBackInTextOrder() {
@@ -77,6 +83,7 @@ final class ClassificationResultTests: XCTestCase {
             XCTAssertThrowsError(try JSONDecoder().decode(ClassificationTask.self, from: Data(payload.utf8)), payload)
         }
         XCTAssertEqual(try JSONDecoder().decode(ClassificationTask.self, from: Data(#"{"token":{}}"#.utf8)), .token)
+        XCTAssertEqual(try JSONDecoder().decode(ClassificationTask.self, from: Data(#"{"correction":{}}"#.utf8)), .correction)
         XCTAssertEqual(
             try JSONDecoder().decode(ClassificationTask.self, from: Data(#"{"zeroShotToken":{"labels":["r"],"threshold":0.5}}"#.utf8)),
             .zeroShotToken(labels: ["r"], threshold: 0.5))
@@ -98,6 +105,65 @@ final class ClassificationResultTests: XCTestCase {
         XCTAssertFalse(ClassificationTask.Kind.zeroShotSequence.yieldsSpans)
         XCTAssertTrue(ClassificationTask.Kind.token.yieldsSpans)
         XCTAssertTrue(ClassificationTask.Kind.zeroShotToken.yieldsSpans)
+        XCTAssertTrue(ClassificationTask.Kind.correction.yieldsSpans, "corrections are spans with a replacement")
+        XCTAssertNoThrow(try ClassificationTask.correction.validate())
+    }
+
+    // MARK: - Correction
+
+    private func edit(_ range: Range<Int>, _ text: String, _ replacement: String?) -> LabeledSpan {
+        LabeledSpan(label: LabeledSpan.grammarLabel, score: 1, utf16Range: range, text: text, replacement: replacement)
+    }
+
+    func testCorrectingAppliesEveryEditByUTF16Offset() {
+        let text = "🙂 He don't like tea but he like coffee."
+        let fixes = LabeledSpans(spans: [
+            edit(28..<32, "like", "likes"),                 // given out of order on purpose
+            edit(6..<11, "don't", "doesn't"),
+        ])
+        XCTAssertEqual(fixes.correcting(text), "🙂 He doesn't like tea but he likes coffee.")
+    }
+
+    func testCorrectingSkipsEditsThatNoLongerFitTheText() {
+        let text = "She go to school"
+        let fixes = LabeledSpans(spans: [
+            edit(4..<6, "go", "goes"),
+            edit(7..<9, "at", "to"),                        // the source changed since: text does not match
+            edit(5..<8, "o t", "x"),                        // overlaps the first edit
+            edit(40..<44, "past", "end"),                   // outside the text
+            LabeledSpan(label: "contact.email", score: 1, utf16Range: 10..<16, text: "school"),  // no replacement
+        ])
+        XCTAssertEqual(fixes.correcting(text), "She goes to school")
+    }
+
+    func testCorrectingAppliesAnInsertionAtTheStartOfAnotherEdit() {
+        // The replacement is listed first on purpose: sorting by start alone accepted it, then refused
+        // the zero-width insertion at the same offset as an overlap.
+        let fixes = LabeledSpans(spans: [
+            edit(0..<2, "go", "goes"),
+            edit(0..<0, "", "She "),
+        ])
+        XCTAssertEqual(fixes.correcting("go"), "She goes")
+    }
+
+    func testCorrectingALongDraftWithManyEditsIsOnePass() {
+        // 20,000 length-changing edits: replacing in place copies the rest of the text per edit.
+        let sentence = "She go home. "
+        let text = String(repeating: sentence, count: 20_000)
+        let unit = sentence.utf16.count
+        let fixes = LabeledSpans(spans: (0..<20_000).map { edit(($0 * unit + 4)..<($0 * unit + 6), "go", "goes") })
+        let began = Date()
+        let corrected = fixes.correcting(text)
+        XCTAssertLessThan(Date().timeIntervalSince(began), 2, "edits must be applied in one pass")
+        XCTAssertEqual(corrected, String(repeating: "She goes home. ", count: 20_000))
+    }
+
+    func testCorrectingAnUnavailableResultLeavesTheTextAlone() {
+        XCTAssertEqual(LabeledSpans.unavailable.correcting("She go"), "She go")
+        XCTAssertEqual(LabeledSpans(spans: []).correcting("She goes"), "She goes")
+        let matching = edit(4..<6, "go", "goes")
+        XCTAssertEqual(LabeledSpans(status: .unavailable, spans: [matching]).correcting("She go"), "She go",
+                       "spans beside a non-evaluated status are not applied")
     }
 
     func testResultsRoundTripThroughJSON() throws {
